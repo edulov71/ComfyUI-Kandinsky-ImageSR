@@ -20,12 +20,13 @@ in the compute dtype (bfloat16 by default; float16 keeps the residual stream in 
 request); RoPE in float32 with the rotated queries and keys rounded to bfloat16 (the reference's apply_rotary casts to
 bfloat16 in every mode).
 
-A picture's path (upscale_image):
+A picture's path (upscale_frames):
   2. each tile is enlarged bicubically to 1024 x 1024 (torch's bicubic, align_corners=False), clamped to 0..1 and encoded
      by the FLUX.1 VAE: z = the posterior mean x 0.3611 (the scaling only; FLUX.1's 0.1159 shift is not subtracted);
   3. one transformer pass at timestep t predicts a velocity v and the corrected latent is z - t v (no noise is added, so
      a run is deterministic);
-  4. the VAE decodes it, and the tiles are blended with Hanning windows that stay flat on the picture's outer edges.
+  4. the VAE decodes it, and the tiles are combined with a flat-top window: weight one across the tile, a raised-cosine
+     feather only inside the band_px strip along each seam, and the picture's outer edges stay flat.
 t sets how much the model redraws: 0.15 at x2 and 0.244 at x4 by default (creativity 4); creativity 0..8 runs x2
 0.07 .. 0.30 and x4 0.17 .. 0.38.
 """
