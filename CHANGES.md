@@ -28,6 +28,9 @@ Node names, inputs and outputs are unchanged, so existing workflows load as they
 - The `vae_tile` widget is removed. The keyword is still accepted, and ignored, so workflows saved with a positional or
   keyword value do not fail to bind. The VAE now works on exactly one model tile at a time. ComfyUI's tiled decode
   repeats the work at several scales, so this also removes that overhead.
+- The blend widget is `band_px` in output pixels, not upstream's `overlap` fraction. A Hann window only sums to a
+  constant at half-tile hops; any other fraction leaves a periodic ripple, so exact Hann blending costs several times
+  the tiles. The flat-top window feathers only a `band_px` strip at every seam and sums to one by construction.
 
 ## Precision
 

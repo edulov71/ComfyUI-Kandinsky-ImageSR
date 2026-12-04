@@ -38,6 +38,18 @@ The effect on a small card is that a run becomes a sequence of tile computations
 transfers. It runs much faster, and it uses the memory it has instead of the memory a formula asked for. The model, the
 correction step and the tile geometry are untouched.
 
+## Blending: why the widget is not `overlap`
+
+Upstream blends tiles with Hann windows and exposes an `overlap` fraction. A Hann window only sums to a constant when
+consecutive windows are shifted by half their width. At any other fraction the sum ripples, and that ripple shows up as
+periodic banding along the seams. So the mathematically correct Hann setting is the expensive one: half-tile overlap
+in each axis, several times more tiles than a narrow seam needs.
+
+This fork uses a flat-top window instead. Weight is one across the tile and falls to zero only inside a `band_px` strip
+at each seam, with the neighbouring tile rising by the same profile. The weights sum to one by construction, the
+interior is never recomputed, and tiles overlap by the width of the band rather than by half a tile. Same continuity
+at the seams, far less work.
+
 ## What else is different
 
 - **A smaller `STEP_MEMORY`.** The old value was a large blanket margin, and an inflated reservation causes exactly the
@@ -104,10 +116,11 @@ The int8 file runs on ComfyUI's own int8 kernels from v0.27 on, after checking a
 weights. On older builds, or a GPU without those kernels, the node dequantizes per call and keeps the memory saving.
 On Apple MPS use the full file: there is no int8 product there.
 
-## Example workflow
+## Workflow compatibility
 
-`examples/kandinsky_imagesr_2.7B_upscale_image.json`: Load Image, Kandinsky ImageSR Model, Load VAE, Kandinsky ImageSR
-Upscale, Save Image. Point the loader at the int8 file to run the smaller variant; everything else stays the same.
+Graphs are otherwise identical to upstream: same nodes, same sockets, same model inputs. The one difference is the
+blend widget, `band_px` in pixels instead of `overlap` as a fraction. When loading an upstream graph, set `band_px` to
+64, the default, and the rest runs as before. No example JSON is bundled, because there is nothing else to change.
 
 ## Compatibility
 
