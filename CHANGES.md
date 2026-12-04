@@ -46,6 +46,7 @@ Node names, inputs and outputs are unchanged, so existing workflows load as they
 
 ## Not changed
 
-- Model loading formats, tile geometry, Hanning blending, the VAE scale, the timestep tables, node names and sockets.
+- Model loading formats, tile geometry, the flat-top seam-band window and its `band_px`, the VAE scale, the
+timestep tables, node names and sockets.
 - No streaming path. Upstream's later hybrid loader is intentionally not merged; see the README section "What this
   fork does not do".

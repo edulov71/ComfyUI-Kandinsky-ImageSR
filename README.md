@@ -25,10 +25,11 @@ This fork makes the accounting match the work instead of making the model travel
   conservative estimate of what one tile actually needs, not the formula's worst case. ComfyUI's own out-of-memory
   retry remains the safety net if a card disagrees.
 - **One pass per tile.** A tile is cropped, enlarged bicubically to the size the transformer expects, encoded into
-  FLUX.1's latent space, corrected by one transformer pass, decoded back to pixels, and blended into the output canvas
-  with a Hanning window. The next tile starts after that one is blended. The old code split the run into encode-all,
-  step-all and decode-all stages and kept double buffers for every tile; with the reservations capped, that staging
-  bought nothing.
+  FLUX.1's latent space, corrected by one transformer pass, decoded back to pixels, and blended into the output canvas.
+  The blend is a flat-top window: pixels away from a seam keep weight one, and only a band of `band_px` output pixels
+  along each shared edge gets a raised-cosine feather. The next tile starts after that one is blended. The old code
+  split the run into encode-all, step-all and decode-all stages and kept double buffers for every tile; with the
+  reservations capped, that staging bought nothing.
 - **`vae_tile` is retired.** The VAE now works on exactly one model tile at a time. ComfyUI's internal tiled decode
   repeats the work at several scales, which cost more than it saved. The keyword is still accepted and ignored, so
   existing workflows keep loading.
@@ -64,11 +65,12 @@ will be a fallback rather than a plan.
 | Node | What it does |
 |---|---|
 | **Kandinsky ImageSR Model** (`LVKandinskySRModel`) | Loads the transformer from `models/diffusion_models`: a single `.safetensors` file, or the official release folder placed there (listed by folder name). Precision: bfloat16 (default), float16 (for GPUs without bfloat16) or float32. Under float16, an optional `residual_dtype` controls the residual stream. |
-| **Kandinsky ImageSR Upscale** (`LVKandinskySRUpscale`) | The model, FLUX.1's VAE (from Load VAE) and an image or batch. `upscale_by` 1, 2 or 4; `creativity` 0 to 8 (4 is the release default); `overlap` between tiles (0.25 is the release default). Returns the IMAGE at 1x, 2x or 4x. |
+| **Kandinsky ImageSR Upscale** (`LVKandinskySRUpscale`) | The model, FLUX.1's VAE (from Load VAE) and an image or batch. `upscale_by` 1, 2 or 4; `creativity` 0 to 8 (4 is the release default); `band_px`, the width in output pixels of the seam blend band (64 by default, a multiple of 8). Returns the IMAGE at 1x, 2x or 4x. |
 
-The picture is cut into tiles with overlap. Each tile is enlarged to the transformer's working size, encoded by
-FLUX.1's VAE, corrected by one transformer pass and decoded; the tiles are blended with Hanning windows. There is no
-seed and no noise, so the same input gives the same output.
+The picture is cut into overlapping tiles. Each tile is enlarged to the transformer's working size, encoded by
+FLUX.1's VAE, corrected by one transformer pass and decoded. The tiles are combined with a flat-top window: weight one
+across the tile, with a raised-cosine feather only inside the `band_px` band along each seam, so pixels that no seam
+touches are not altered at all. There is no seed and no noise, so the same input gives the same output.
 
 ## Install
 
