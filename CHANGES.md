@@ -25,6 +25,9 @@ Node names, inputs and outputs are unchanged, so existing workflows load as they
 - The three-stage wave split (encode all, step all, decode all) and its per-tile double buffers are removed. With the
   reservation caps in place the split bought nothing and kept more latents alive than needed.
 - `upscale_image()` remains as a thin single-image wrapper around `upscale_frames()`.
+- The progress bar lives inside `upscale_frames()` now: it owns the tile grid, so it counts its own tiles and reports
+  `n_tiles` back to the node alongside the image. The separate `count_tiles()` pre-pass, the `on_tile` callback and two
+  debug prints (`KSR quant:`, `KSR paths:`) are gone; the bar and the model no longer disagree about the tile count.
 - The `vae_tile` widget is removed. The keyword is still accepted, and ignored, so workflows saved with a positional or
   keyword value do not fail to bind. The VAE now works on exactly one model tile at a time. ComfyUI's tiled decode
   repeats the work at several scales, so this also removes that overhead.

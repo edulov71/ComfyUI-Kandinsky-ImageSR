@@ -234,8 +234,7 @@ class LVKandinskySRUpscale:
         if image.shape[-1] == 4:
             alpha, image = image[..., 3:4], image[..., :3]
         frames, height, width = int(image.shape[0]), int(image.shape[1]), int(image.shape[2])
-        n_tiles = K.count_tiles(height, width, factor, model.tile, band_px=band_px)
-        bar = comfy.utils.ProgressBar(frames * n_tiles)
+
         patcher = model.patcher
         mm.load_models_gpu([patcher, vae.patcher], memory_required=STEP_MEMORY + VAE_MEM_DECODE,
                            force_full_load=True)   # both resident up front; the capped VAE calls below no longer evict
@@ -304,9 +303,8 @@ class LVKandinskySRUpscale:
         K.Q.reset_paths()
         t0 = time.perf_counter()
         try:
-            out = K.upscale_frames(image, factor, t, timed("transformer", step), timed("encode", encode),
-                                   timed("decode", decode), tile=model.tile, band_px=band_px,
-                                   on_tile=lambda: bar.update(1))
+            out, n_tiles = K.upscale_frames(image, factor, t, timed("transformer", step), timed("encode", encode),
+                                   timed("decode", decode), tile=model.tile, band_px=band_px)
         finally:
             vae.memory_used_encode, vae.memory_used_decode = orig_mem
         out = out.to(mm.intermediate_device(), _intermediate_dtype())

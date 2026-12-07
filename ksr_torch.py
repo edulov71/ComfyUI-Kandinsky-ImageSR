@@ -43,6 +43,8 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+import comfy.utils
+
 try:                                    # the quantized layers (int8_convrot, fp8_scaled): a sibling module
     from . import quant as Q
 except ImportError:                     # imported as a plain module (tests, scripts)
@@ -522,7 +524,6 @@ def load_transformer(path: str, precision: str = "bfloat16", check_device=None, 
         setattr(model.get_submodule(parent), attr, mod)
     model.quantized = {fmt: sum(1 for v in quant.values() if v[0] == fmt) for fmt in {v[0] for v in quant.values()}}
     model.quant_impl, model.quant_checks = dict(qbuild.impl), dict(qbuild.checks)
-    print("KSR quant:", model.quantized, model.quant_impl, model.quant_checks)
     return model.eval().requires_grad_(False)
 
 
@@ -567,30 +568,24 @@ def plan_tiles(height: int, width: int, factor: int, tile: int = TILE, band_px: 
         raise ValueError("band_px must lie in (0, tile) and be a multiple of factor")
     stride = lq - band_px // factor
     ph, pw = max(height, lq), max(width, lq)
-    return lq, (ph, pw), tile_positions(ph, lq, stride), tile_positions(pw, lq, stride), band_px
-
-#New
-def count_tiles(height: int, width: int, factor: int, tile: int = TILE, band_px: int = BAND_PX) -> int:
-    _lq, _pad, tops, lefts, _band = plan_tiles(height, width, factor, tile, band_px)
-    return len(tops) * len(lefts)
+    return lq, (ph, pw), tile_positions(ph, lq, stride), tile_positions(pw, lq, stride)
 
 @torch.no_grad()
 def upscale_frames(imgs: torch.Tensor, factor: int, t: float, step, encode, decode, tile: int = TILE,
-                   on_tile=None, band_px: int = BAND_PX):
+                   band_px: int = BAND_PX):
     """(N, H, W, 3) float32 0..1 -> (N, f H, f W, 3) float32 0..1 on the CPU, the reference pipeline for a batch.
     encode(px (1, T, T, 3) 0..1) -> z (1, 16, T/8, T/8) float32 in the pipeline's scaling (the posterior mean x 0.3611);
-    step(z) -> the velocity, the same shape; decode(z) -> px (1, T, T, 3) 0..1. on_tile() runs after each tile.
-
-    One pass over the tiles, exactly the reference pipeline: a tile is enlarged, encoded, corrected and decoded back
-    to back, and only its own tensors (a few MB) cross the PCIe bus - the caller keeps the VAE and the transformer
-    resident on the GPU together, which fits (measured on an RTX 2060 with the int8 file: one VAE tile pass needs
-    ~1 GiB, one transformer step ~0.45 GiB, against 6 GB total). The old three-stage wave split existed only because
-    ComfyUI's VAE reservation formulas evicted the transformer between phases; with the caller's capped reservations
-    that split buys nothing and its latency double-buffering (z + v of every tile) is gone too."""
+    step(z) -> the velocity, the same shape; decode(z) -> px (1, T, T, 3) 0..1. Reports per-tile progress through ComfyUI's ProgressBar.
+    """
     factor = int(factor)
+
     imgs = imgs.detach().to("cpu", torch.float32)
     n, height, width = int(imgs.shape[0]), int(imgs.shape[1]), int(imgs.shape[2])
-    lq, (ph, pw), tops, lefts, band = plan_tiles(height, width, factor, tile, band_px)
+    lq, (ph, pw), tops, lefts = plan_tiles(height, width, factor, tile, band_px)
+
+    n_tiles = len(tops) * len(lefts)
+    bar = comfy.utils.ProgressBar(n * n_tiles)
+
     grid = [(top, left) for top in tops for left in lefts]
     outs = []
     for f in range(n):
@@ -607,20 +602,17 @@ def upscale_frames(imgs: torch.Tensor, factor: int, t: float, step, encode, deco
             out = decode(z - float(t) * v).to("cpu", torch.float32)[0].clamp(0.0, 1.0)
             r, c = divmod(k, len(lefts))
             win = window(tile, tile, top=r == 0, bottom=r == len(tops) - 1, left=c == 0,
-                         right=c == len(lefts) - 1, band=band)[..., None]
+                         right=c == len(lefts) - 1, band=band_px)[..., None]
             y0, x0 = top * factor, left * factor
             acc[y0:y0 + tile, x0:x0 + tile] += out * win
             weights[y0:y0 + tile, x0:x0 + tile] += win
-            if on_tile is not None:
-                on_tile()
+            bar.update(1)
         outs.append((acc / weights.clamp_min(1e-6))[: height * factor, : width * factor])
-    print("KSR paths:", Q.path_report())
-    return torch.stack(outs)
-
+    return torch.stack(outs), n_tiles
 
 @torch.no_grad()
 def upscale_image(img: torch.Tensor, factor: int, t: float, step, encode, decode, tile: int = TILE,
-                  on_tile=None, band_px: int = BAND_PX) -> torch.Tensor:
+                  band_px: int = BAND_PX) -> torch.Tensor:
     """one picture through upscale_frames, the single-image entry of this file"""
-    return upscale_frames(img[None], factor, t, step, encode, decode, tile=tile, band_px=band_px,
-                          on_tile=on_tile)[0]
+    out, _ = upscale_frames(img[None], factor, t, step, encode, decode, tile=tile, band_px=band_px)
+    return out[0]
